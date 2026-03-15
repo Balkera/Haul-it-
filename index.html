@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Haul It!</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #1a1a2e; display: flex; align-items: center; justify-content: center; min-height: 100vh; user-select: none; }
+canvas { display: block; width: 100%; max-width: 420px; border-radius: 16px; touch-action: none; box-shadow: 0 12px 40px rgba(0,0,0,0.6); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const C = document.getElementById('c');
+const ctx = C.getContext('2d');
+const W = 390, H = 700;
+C.width = W; C.height = H;
+
+const ROOM_BTM = 490;
+const TK    = { x:28,  y:498, bw:230, bh:100 };
+const CARGO  = { x:38,  y:506, w:212,  h:62  };
+const WY     = TK.y + TK.bh + 18;
+const GO_BTN = { x:W-154, y:ROOM_BTM-72, w:136, h:48, r:24 };
+const UI_TOP = 0, UI_BTM = 52;
+
+// Outer maze box shared by levels 8-10:
+// left wall x:38..52, right wall x:338..352
+// top wall y:60..74, inner area x:52..338, y:74..436
+// exit gap x:114..276 (162px) at bottom → aligns with truck cargo
+const BOX = [
+  {x:38,  y:60,  w:314, h:14}, // top
+  {x:38,  y:60,  w:14,  h:390}, // left  (y:60..450)
+  {x:338, y:60,  w:14,  h:390}, // right
+  {x:52,  y:436, w:62,  h:14},  // bottom-left  (x:52..114)
+  {x:276, y:436, w:76,  h:14},  // bottom-right (x:276..352)
+];
+
+const LVS = [
+  // 1 — open
+  { pieces:[
+      { x:55,  y:85,  w:62, h:44, e:'📦', c:'#FF6B6B' },
+      { x:250, y:165, w:54, h:54, e:'🪑', c:'#FFD93D' },
+    ], obs:[] },
+  // 2 — open
+  { pieces:[
+      { x:44,  y:72,  w:74, h:46, e:'🛋️', c:'#6BCB77' },
+      { x:252, y:125, w:62, h:44, e:'📦', c:'#FF6B6B' },
+      { x:118, y:355, w:54, h:54, e:'🪑', c:'#FFD93D' },
+    ], obs:[] },
+  // 3 — one short wall
+  { pieces:[
+      { x:44,  y:80,  w:44, h:68, e:'🚪', c:'#F4845F' },
+      { x:255, y:148, w:62, h:44, e:'📦', c:'#FF6B6B' },
+      { x:145, y:368, w:54, h:54, e:'🪑', c:'#FFD93D' },
+    ], obs:[
+      { x:38, y:268, w:195, h:22 },
+    ] },
+  // 4 — vertical + horizontal
+  { pieces:[
+      { x:38,  y:75,  w:76, h:50, e:'🛏️', c:'#C77DFF' },
+      { x:255, y:88,  w:62, h:44, e:'📦', c:'#FF6B6B' },
+      { x:52,  y:348, w:54, h:54, e:'🪑', c:'#FFD93D' },
+      { x:248, y:372, w:74, h:46, e:'🛋️', c:'#6BCB77' },
+    ], obs:[
+      { x:145, y:192, w:22, h:188 },
+      { x:38,  y:312, w:205, h:20 },
+    ] },
+  // 5 — 3 obstacles
+  { pieces:[
+      { x:36,  y:75,  w:44, h:68, e:'🚪', c:'#F4845F' },
+      { x:238, y:70,  w:42, h:66, e:'🪞', c:'#4D96FF' },
+      { x:72,  y:298, w:62, h:44, e:'📦', c:'#FF6B6B' },
+      { x:62,  y:368, w:74, h:46, e:'🛋️', c:'#6BCB77' },
+    ], obs:[
+      { x:162, y:68,  w:22, h:162 },
+      { x:48,  y:225, w:258, h:20 },
+      { x:288, y:377, w:22, h:93 },
+    ] },
+  // 6 — 2 staggered walls
+  { pieces:[
+      { x:38,  y:70,  w:62, h:44, e:'📦', c:'#FF6B6B' },
+      { x:268, y:78,  w:54, h:54, e:'🪑', c:'#FFD93D' },
+      { x:44,  y:278, w:74, h:46, e:'🛋️', c:'#6BCB77' },
+    ], obs:[
+      { x:38,  y:168, w:158, h:20 },
+      { x:218, y:258, w:135, h:20 },
+    ] },
+  // 7 — split wall, 120px center gap
+  { pieces:[
+      { x:38,  y:72,  w:76, h:50, e:'🛏️', c:'#C77DFF' },
+      { x:258, y:72,  w:62, h:44, e:'📦', c:'#FF6B6B' },
+      { x:48,  y:208, w:54, h:54, e:'🪑', c:'#FFD93D' },
+      { x:248, y:202, w:74, h:46, e:'🛋️', c:'#6BCB77' },
+    ], obs:[
+      { x:38,  y:325, w:115, h:20 },
+      { x:237, y:325, w:115, h:20 },
+    ] },
+
+  // ─────────────────────────────────────────────────────────────────
+  // LEVELS 8–10: enclosed BOX maze — each level has a completely
+  // different internal structure, not just "more horizontal walls"
+  // BOX inner area x:52..338 (286px), y:74..436 (362px)
+  // Exit gap bottom: x:114..276 (162px), aligns with truck cargo
+  // ─────────────────────────────────────────────────────────────────
+
+  // 8 — ONE horizontal wall, gap RIGHT (152px)
+  //     Two pieces on LEFT must route right through the gap.
+  //     Mirror on RIGHT drops straight down — easy contrast.
+  { pieces:[
+      { x:62,  y:82,  w:44, h:68, e:'🚪', c:'#F4845F' }, // left → must go right
+      { x:55,  y:178, w:74, h:46, e:'🛋️', c:'#6BCB77' }, // left → must go right (paths cross)
+      { x:258, y:82,  w:42, h:66, e:'🪞', c:'#4D96FF' }, // right, in gap zone → straight down
+    ], obs:[
+      ...BOX,
+      { x:52, y:258, w:134, h:14 }, // W1 left-anchored, gap RIGHT x:186..338 = 152px
+    ] },
+
+  // 9 — VERTICAL center divider (top 60%) + H-shelf pocket on left
+  //     Creates two separate top corridors. Door is trapped in a
+  //     small top-left pocket and must squeeze right past the shelf
+  //     gap before dropping down the left corridor to the exit.
+  { pieces:[
+      { x:58,  y:82,  w:44, h:68, e:'🚪', c:'#F4845F' }, // pocket top-left → right past shelf, then down
+      { x:60,  y:244, w:62, h:44, e:'📦', c:'#FF6B6B' }, // left corridor below shelf → down to exit
+      { x:228, y:82,  w:42, h:66, e:'🪞', c:'#4D96FF' }, // right corridor top → straight down
+      { x:230, y:234, w:54, h:54, e:'🪑', c:'#FFD93D' }, // right corridor mid → straight down
+    ], obs:[
+      ...BOX,
+      { x:188, y:74,  w:14, h:228 }, // V divider (y:74..302), left corridor 136px, right 136px
+      { x:52,  y:212, w:56, h:14  }, // H-shelf on left wall only; gap x:108..188 = 80px ✓ (door 44px)
+    ] },
+
+  // 10 — 3-sided ROOM (top+left+bottom walls, open RIGHT side only)
+  //      2 pieces trapped inside room — only exit is the RIGHT opening (100px wide).
+  //      3 pieces outside (right corridor + below room) have freer routing
+  //      but must still funnel through the BOX bottom exit gap.
+  { pieces:[
+      { x:92,  y:172, w:44, h:68, e:'🚪', c:'#F4845F' }, // inside room → must exit RIGHT
+      { x:132, y:242, w:74, h:46, e:'🛋️', c:'#6BCB77' }, // inside room → must exit RIGHT
+      { x:262, y:82,  w:42, h:66, e:'🪞', c:'#4D96FF' }, // right corridor → down then left to exit gap
+      { x:92,  y:330, w:62, h:44, e:'📦', c:'#FF6B6B' }, // below room left → straight to exit
+      { x:248, y:336, w:54, h:54, e:'🪑', c:'#FFD93D' }, // below room right → slight left to exit
+    ], obs:[
+      ...BOX,
+      { x:78,  y:152, w:160, h:14 }, // room top wall
+      { x:78,  y:152, w:14,  h:154 }, // room left wall (y:152..306)
+      { x:78,  y:306, w:160, h:14 }, // room bottom wall (opening RIGHT x:238..338 = 100px ✓)
+    ] },
+];
+
+// ── state ────────────────────────────────────────────────
+let lvlIdx=0, phase='draw';
+let pieces=[], obs=[];
+let sel=null, drawing=false, dPath=[];
+let raf=null, failMsg='';
+let _ob={};
+
+// ── helpers ──────────────────────────────────────────────
+function rr(x,y,w,h,r=7){
+  if(w<=0||h<=0)return;
+  r=Math.min(r,w/2,h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+}
+function pLen(pts){let l=0;for(let i=1;i<pts.length;i++)l+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);return l;}
+function posAt(pts,d){
+  let rem=d;
+  for(let i=1;i<pts.length;i++){
+    const dx=pts[i].x-pts[i-1].x,dy=pts[i].y-pts[i-1].y,s=Math.hypot(dx,dy);
+    if(rem<=s){const t=s>0?rem/s:0;return{x:pts[i-1].x+dx*t,y:pts[i-1].y+dy*t};}
+    rem-=s;
+  }
+  return pts[pts.length-1];
+}
+function overlap(ax,ay,aw,ah,bx,by,bw,bh){return ax<bx+bw&&ax+aw>bx&&ay<by+bh&&ay+ah>by;}
+function inR(p,r){return p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h;}
+
+// ── init ─────────────────────────────────────────────────
+function initLevel(i){
+  lvlIdx=i; phase='draw'; sel=null; drawing=false; dPath=[]; failMsg=''; _ob={};
+  if(raf){cancelAnimationFrame(raf);raf=null;}
+  obs=LVS[i].obs.map(o=>({...o}));
+  pieces=LVS[i].pieces.map((p,id)=>({
+    ...p,id,cx:p.x+p.w/2,cy:p.y+p.h/2,
+    path:[],traveled:0,pathLen:0,arrived:false,stuck:false
+  }));
+  render();
+}
+
+// ── render ───────────────────────────────────────────────
+function render(){
+  ctx.clearRect(0,0,W,H);
+  drawRoom(); drawTruck(); drawObs(); drawPaths(); drawPieces(); drawTopBar();
+  if(phase==='draw') drawGoBtn();
+  if(phase==='success'||phase==='fail') drawOverlay();
+}
+
+function drawRoom(){
+  ctx.fillStyle='#EDE0C8'; ctx.fillRect(0,0,W,ROOM_BTM);
+  ctx.fillStyle='#D9C5A0'; ctx.fillRect(0,ROOM_BTM-58,W,58);
+  ctx.strokeStyle='#C8B38A'; ctx.lineWidth=1;
+  for(let y=ROOM_BTM-44;y<ROOM_BTM;y+=22){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  for(let x=90;x<W;x+=110){ctx.beginPath();ctx.moveTo(x,ROOM_BTM-58);ctx.lineTo(x,ROOM_BTM);ctx.stroke();}
+  ctx.fillStyle='#BBA882'; ctx.fillRect(0,ROOM_BTM-62,W,6);
+  ctx.fillStyle='#777'; ctx.fillRect(0,ROOM_BTM,W,H-ROOM_BTM);
+  ctx.strokeStyle='#999'; ctx.lineWidth=2; ctx.setLineDash([28,18]);
+  ctx.beginPath(); ctx.moveTo(0,ROOM_BTM+45); ctx.lineTo(W,ROOM_BTM+45); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawTruck(){
+  ctx.fillStyle='rgba(0,0,0,0.2)'; rr(TK.x+4,TK.y+4,TK.bw,TK.bh,10); ctx.fill();
+  ctx.fillStyle='#FF9500'; rr(TK.x,TK.y,TK.bw,TK.bh,10); ctx.fill();
+  ctx.fillStyle='#E08000'; ctx.fillRect(TK.x,TK.y+26,TK.bw,6);
+  ctx.fillStyle='#C87000'; rr(CARGO.x,CARGO.y,CARGO.w,CARGO.h,5); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.5)'; ctx.font='bold 11px sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('▼ LOAD HERE', CARGO.x+CARGO.w/2, CARGO.y-11);
+  ctx.fillStyle='#fff'; ctx.font='bold 12px sans-serif';
+  ctx.fillText('MOVING CO. 🚚', TK.x+TK.bw/2, TK.y+14);
+  const CAB={x:258,y:510,w:100,h:86};
+  ctx.fillStyle='#FF9500'; rr(CAB.x,CAB.y,CAB.w,CAB.h,10); ctx.fill();
+  ctx.fillStyle='#87CEEB'; rr(CAB.x+8,CAB.y+10,CAB.w-16,34,6); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.4)'; rr(CAB.x+8,CAB.y+10,(CAB.w-16)/2,34,6); ctx.fill();
+  ctx.fillStyle='#FFE066'; ctx.beginPath(); ctx.arc(CAB.x+CAB.w-10,TK.y+66,8,0,Math.PI*2); ctx.fill();
+  [[TK.x+52,WY],[TK.x+168,WY],[CAB.x+52,WY-2]].forEach(([wx,wy])=>{
+    ctx.fillStyle='#222'; ctx.beginPath(); ctx.arc(wx,wy,20,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#555'; ctx.beginPath(); ctx.arc(wx,wy,11,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#888'; ctx.beginPath(); ctx.arc(wx,wy,4,0,Math.PI*2); ctx.fill();
+  });
+}
+
+function drawObs(){
+  obs.forEach(o=>{
+    ctx.fillStyle='rgba(0,0,0,0.15)'; ctx.fillRect(o.x+3,o.y+3,o.w,o.h);
+    ctx.fillStyle='#8B7055'; ctx.fillRect(o.x,o.y,o.w,o.h);
+    ctx.fillStyle='rgba(255,255,255,0.2)';
+    ctx.fillRect(o.x,o.y,o.w,4); ctx.fillRect(o.x,o.y,4,o.h);
+    const fs=Math.min(o.w,o.h);
+    if(fs>=20){
+      ctx.font=`${Math.min(fs*.7,20)}px sans-serif`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      if(o.w>o.h){for(let i=0;i<Math.floor(o.w/30);i++)ctx.fillText('🧱',o.x+18+i*30,o.y+o.h/2);}
+      else{for(let i=0;i<Math.floor(o.h/30);i++)ctx.fillText('🧱',o.x+o.w/2,o.y+18+i*30);}
+    }
+  });
+}
+
+function drawPaths(){
+  pieces.forEach(p=>{
+    const pts=(drawing&&sel===p)?dPath:p.path;
+    if(!pts||pts.length<2)return;
+    ctx.strokeStyle=p.c; ctx.lineWidth=3.5;
+    ctx.setLineDash([9,6]); ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.globalAlpha=drawing&&sel===p?0.5:0.72;
+    ctx.beginPath();
+    pts.forEach((pt,i)=>i===0?ctx.moveTo(pt.x,pt.y):ctx.lineTo(pt.x,pt.y));
+    ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha=1;
+    const n=pts.length;
+    if(n>=2){
+      const a=Math.atan2(pts[n-1].y-pts[n-2].y,pts[n-1].x-pts[n-2].x);
+      ctx.save(); ctx.translate(pts[n-1].x,pts[n-1].y); ctx.rotate(a);
+      ctx.fillStyle=p.c; ctx.globalAlpha=0.9;
+      ctx.beginPath(); ctx.moveTo(12,0); ctx.lineTo(-7,-6); ctx.lineTo(-7,6); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha=1; ctx.restore();
+    }
+  });
+}
+
+function drawPieces(){
+  pieces.forEach(p=>{
+    const rx=p.cx-p.w/2, ry=p.cy-p.h/2;
+    ctx.shadowColor=sel===p&&phase==='draw'?p.c:'transparent';
+    ctx.shadowBlur=sel===p&&phase==='draw'?18:0;
+    ctx.fillStyle='rgba(0,0,0,0.18)'; rr(rx+3,ry+3,p.w,p.h,8); ctx.fill();
+    ctx.fillStyle=p.arrived?'#4ade80':p.stuck?'#f87171':p.c;
+    rr(rx,ry,p.w,p.h,8); ctx.fill();
+    ctx.save(); rr(rx,ry,p.w,p.h,8); ctx.clip();
+    ctx.fillStyle='rgba(255,255,255,0.28)'; ctx.fillRect(rx,ry,p.w,p.h*.4);
+    ctx.restore(); ctx.shadowBlur=0;
+    ctx.font=`${Math.min(p.w,p.h)*.56}px sans-serif`;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(p.e,p.cx,p.cy);
+    if(sel===p&&phase==='draw'){ctx.strokeStyle='#fff';ctx.lineWidth=2.5;rr(rx,ry,p.w,p.h,8);ctx.stroke();}
+    if(p.arrived||p.stuck){ctx.font='15px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(p.arrived?'✅':'❌',p.cx,ry-13);}
+    if(phase==='draw'&&!p.path.length&&sel!==p){
+      ctx.fillStyle='rgba(20,20,30,0.72)'; rr(rx-2,ry-22,p.w+4,18,4); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.font='bold 10px sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText('tap & draw',p.cx,ry-13);
+    }
+  });
+}
+
+function drawTopBar(){
+  ctx.fillStyle='rgba(0,0,0,0.38)'; rr(10,10,W-20,36,18); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 14px sans-serif';
+  ctx.textAlign='left'; ctx.textBaseline='middle';
+  ctx.fillText(`Level ${lvlIdx+1} / ${LVS.length}`,26,28);
+  const lbl={draw:'✏️ Draw paths',move:'🚛 Moving…',success:'🎉 Done!',fail:'💥 Failed!'}[phase];
+  ctx.textAlign='right'; ctx.fillText(lbl,W-26,28);
+}
+
+function drawGoBtn(){
+  const ready=pieces.every(p=>p.path.length>=2);
+  const {x,y,w,h,r}=GO_BTN;
+  if(ready){ctx.shadowColor='#4ade80';ctx.shadowBlur=22;}
+  ctx.fillStyle=ready?'#4ade80':'rgba(255,255,255,0.2)';
+  rr(x,y,w,h,r); ctx.fill(); ctx.shadowBlur=0;
+  if(!ready){ctx.strokeStyle='rgba(255,255,255,0.35)';ctx.lineWidth=2;rr(x,y,w,h,r);ctx.stroke();}
+  ctx.fillStyle=ready?'#1a3a28':'rgba(255,255,255,0.45)';
+  ctx.font='bold 18px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('🚀  GO!',x+w/2,y+h/2);
+}
+
+function drawOverlay(){
+  const ok=phase==='success';
+  ctx.fillStyle=ok?'rgba(25,150,55,0.92)':'rgba(195,35,35,0.92)';
+  ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#fff'; ctx.font='bold 48px sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(ok?'🎉 Delivered!':'💥 Oh no!',W/2,H/2-70);
+  ctx.font='19px sans-serif'; ctx.fillStyle='rgba(255,255,255,0.9)';
+  ctx.fillText(ok?'All furniture loaded!':failMsg,W/2,H/2-16);
+  const bw=152,bh=54,gap=14,by=H/2+24;
+  const hasNext=ok&&lvlIdx<LVS.length-1;
+  const totalW=hasNext?bw*2+gap:bw, bx=W/2-totalW/2;
+  ctx.fillStyle='rgba(255,255,255,0.22)'; rr(bx,by,bw,bh,27); ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,0.7)'; ctx.lineWidth=2; rr(bx,by,bw,bh,27); ctx.stroke();
+  ctx.fillStyle='#fff'; ctx.font='bold 16px sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(ok?'↩ Replay':'🔄 Retry',bx+bw/2,by+bh/2);
+  _ob.retry={x:bx,y:by,w:bw,h:bh};
+  if(hasNext){
+    const nx=bx+bw+gap;
+    ctx.fillStyle='#4ade80'; rr(nx,by,bw,bh,27); ctx.fill();
+    ctx.fillStyle='#1a3a28'; ctx.font='bold 16px sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText('Next Level ➡️',nx+bw/2,by+bh/2);
+    _ob.next={x:nx,y:by,w:bw,h:bh};
+  }
+}
+
+// ── move phase ────────────────────────────────────────────
+function startMove(){
+  phase='move';
+  pieces.forEach(p=>{
+    if(!p.path.length) p.path=[{x:p.cx,y:p.cy},{x:p.cx+1,y:p.cy+1}];
+    p.path[0]={x:p.cx,y:p.cy};
+    p.pathLen=pLen(p.path); p.traveled=0; p.arrived=false; p.stuck=false;
+  });
+  raf=requestAnimationFrame(tick);
+}
+
+function tick(){
+  for(const p of pieces){
+    if(p.arrived||p.stuck)continue;
+    p.traveled=Math.min(p.traveled+3.8,p.pathLen);
+    const pos=posAt(p.path,p.traveled);
+    p.cx=pos.x; p.cy=pos.y;
+    const rx=p.cx-p.w/2, ry=p.cy-p.h/2;
+    if(overlap(rx,ry,p.w,p.h,CARGO.x,CARGO.y,CARGO.w,CARGO.h)){
+      p.arrived=true; p.cx=CARGO.x+28+(p.id%3)*65; p.cy=CARGO.y+CARGO.h/2; continue;
+    }
+    if(p.cx<-60||p.cx>W+60||p.cy<-60||p.cy>H+60){p.stuck=true;failMsg='A piece went off screen!';continue;}
+    let blocked=false;
+    for(const o of obs){
+      if(overlap(rx,ry,p.w,p.h,o.x,o.y,o.w,o.h)){
+        p.stuck=true;failMsg='A piece hit a wall!';blocked=true;break;
+      }
+    }
+    if(blocked)continue;
+    if(p.traveled>=p.pathLen){p.stuck=true;failMsg="A piece didn't reach the truck!";}
+  }
+  render();
+  const allOk=pieces.every(p=>p.arrived);
+  const done=pieces.every(p=>p.arrived||p.stuck);
+  if(done){phase=allOk?'success':'fail';_ob={};render();return;}
+  raf=requestAnimationFrame(tick);
+}
+
+// ── input ─────────────────────────────────────────────────
+function gPos(e){
+  const rc=C.getBoundingClientRect(), sx=W/rc.width, sy=H/rc.height;
+  const s=e.touches?e.touches[0]:e;
+  return{x:(s.clientX-rc.left)*sx,y:(s.clientY-rc.top)*sy};
+}
+
+C.addEventListener('pointerdown',e=>{
+  e.preventDefault(); C.setPointerCapture(e.pointerId);
+  const pos=gPos(e);
+  if(phase==='success'||phase==='fail'){
+    if(_ob.retry&&inR(pos,_ob.retry)){initLevel(lvlIdx);return;}
+    if(_ob.next &&inR(pos,_ob.next)) {initLevel(lvlIdx+1);return;}
+    return;
+  }
+  if(phase==='draw'&&inR(pos,GO_BTN)){startMove();return;}
+  if(phase!=='draw'||pos.y<=UI_BTM)return;
+  const h=pieces.find(p=>pos.x>=p.cx-p.w/2-14&&pos.x<=p.cx+p.w/2+14&&pos.y>=p.cy-p.h/2-14&&pos.y<=p.cy+p.h/2+14);
+  if(h){sel=h;drawing=true;dPath=[{x:h.cx,y:h.cy}];render();}
+});
+
+C.addEventListener('pointermove',e=>{
+  if(!drawing||phase!=='draw')return;
+  e.preventDefault();
+  const pos=gPos(e);
+  if(pos.y<=UI_BTM) pos.y=UI_BTM+1;
+  const last=dPath[dPath.length-1];
+  if((pos.x-last.x)**2+(pos.y-last.y)**2>64){dPath.push(pos);render();}
+});
+
+C.addEventListener('pointerup',e=>{
+  if(!drawing||phase!=='draw')return;
+  e.preventDefault();
+  if(sel&&dPath.length>=2)sel.path=[...dPath];
+  drawing=false;sel=null;render();
+});
+
+C.addEventListener('pointercancel',()=>{drawing=false;sel=null;render();});
+
+initLevel(0);
+</script>
+</body>
+</html>
